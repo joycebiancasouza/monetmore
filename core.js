@@ -96,6 +96,40 @@ const Core = (() => {
     let a = 0; return d.map(x => a += x).slice(0, upto || n);
   };
 
+  // ---- bank accounts. "points" are balances the person confirmed: { date, amount, at, eod }.
+  // From each point on, entries move the balance. Entries older than the point are already part of it.
+  function accountOf(t, accounts) {
+    if (t.accId) return accounts.find(a => a.id === t.accId) || null; // 'none' or a deleted account: no balance moves
+    return accounts.find(a => a.currency === t.currency) || accounts[0] || null;
+  }
+  function amountIn(t, cur, S) { // an entry in the currency of the account that paid it
+    const m = major(t.amount, t.currency);
+    if (t.currency === cur) return m;
+    if (t.fx?.per && t.fx.to === cur) return m / t.fx.per;
+    const per = t.accFx?.cur === cur && t.accFx.to === S.main ? t.accFx.per : perOf(cur, S);
+    return per ? value(t, S) * per : 0;
+  }
+  function balances(acc, accounts, txs, transfers, S, until) { // [{ date, bal, moves }] for every day since the first point
+    const pts = [...acc.points].sort((a, b) => a.date.localeCompare(b.date) || a.at - b.at), first = pts[0]?.date, by = {}, out = [];
+    if (!first || first > until) return out;
+    const add = (r, amt, transfer) => { if (r.date >= first && r.date <= until) (by[r.date] ||= []).push({ r, amt, transfer }); };
+    for (const t of txs) if (t.date >= first && accountOf(t, accounts)?.id === acc.id) add(t, (t.kind === 'income' ? 1 : -1) * amountIn(t, acc.currency, S));
+    for (const x of transfers) { if (x.from === acc.id) add(x, -major(x.out, acc.currency), true); if (x.to === acc.id) add(x, major(x.in, acc.currency), true); }
+    let bal = 0;
+    for (let d = first; d <= until; d = addDays(d, 1)) {
+      const p = pts.filter(p => p.date === d).at(-1), all = by[d] || [], moves = !p ? all : p.eod ? [] : all.filter(m => (m.r.createdAt || 0) > p.at);
+      if (p) bal = major(p.amount, acc.currency);
+      for (const m of moves) bal += m.amt;
+      out.push({ date: d, bal, moves, set: !!p });
+    }
+    return out;
+  }
+  function totalSeries(accounts, txs, transfers, S, until) { // all accounts together, in the main currency at the current rate
+    const m = new Map();
+    for (const a of accounts) for (const x of balances(a, accounts, txs, transfers, S, until)) m.set(x.date, (m.get(x.date) || 0) + (conv(x.bal, a.currency, S) ?? 0));
+    return [...m].sort((a, b) => a[0].localeCompare(b[0])).map(([date, bal]) => ({ date, bal }));
+  }
+
   // ---- monthly limits
   // A changed limit applies from this month on; earlier months keep the amount they had (l.past, oldest first).
   const limitAt = (l, ym) => ({ ...l, ...(l.past || []).find(p => p.until >= ym) });
@@ -267,6 +301,6 @@ const Core = (() => {
     for (const r of incoming) { const l = m.get(r.id); if (!l || (r.updatedAt || 0) > (l.updatedAt || 0)) changed.push(r); }
     return changed;
   }
-  return { iso, parse, daysIn, addMonths, addDays, dec, major, minor, parseAmount, perOf, conv, value, rebase, norm, suggest, sum, spent, byCat, cumulative, limitStatus, goalStatus, dueRecurring, insights, yearInsights, summary, limitAt, changeLimit, parseCSV, parseDate, guessColumns, readStatement, merge };
+  return { iso, parse, daysIn, addMonths, addDays, dec, major, minor, parseAmount, perOf, conv, value, rebase, norm, suggest, sum, spent, byCat, cumulative, limitStatus, goalStatus, dueRecurring, insights, yearInsights, summary, accountOf, amountIn, balances, totalSeries, limitAt, changeLimit, parseCSV, parseDate, guessColumns, readStatement, merge };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

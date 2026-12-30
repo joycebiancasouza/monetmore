@@ -111,3 +111,4 @@ summary{min-height:44px;display:flex;align-items:center;color:var(--brand);font-
 .hero .month{background:#0b2f36b3}.hero .big{text-shadow:0 1px 8px #0008}.hero>.soft,.hero>small{color:#e2efec}
 @media(prefers-color-scheme:dark){:root:not([data-theme=light]) .top.art{filter:brightness(.82)}}:root[data-theme=dark] .top.art{filter:brightness(.82)}
 .hero [data-act=settings]{background:#0b2f36b3}
+.total{font:700 34px/1.15 var(--round);margin:4px 0;overflow-wrap:anywhere}

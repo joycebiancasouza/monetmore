@@ -7,7 +7,7 @@ const CATS = [['groceries', 'Groceries', '🛒', '#00b894'], ['eating', 'Eating 
 const COLORS = ['#00b894', '#f47230', '#257de0', '#f2a600', '#ec4647', '#ee7fac', '#6a4ce2', '#008a17', '#77848a'];
 const ICON = { home: 'M3 11l9-8 9 8v9a1 1 0 01-1 1h-5v-7H9v7H4a1 1 0 01-1-1z', list: 'M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01', plan: 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 16a4 4 0 100-8 4 4 0 000 8zM12 12h.01', chart: 'M4 20V11M10 20V4M16 20v-7M22 20H2', plus: 'M12 5v14M5 12h14', gear: 'M4 7h9M19 7h1M4 17h1M11 17h9M16 9.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5zM8 19.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z', x: 'M6 6l12 12M18 6L6 18', left: 'M15 5l-7 7 7 7', right: 'M9 5l7 7-7 7', bad: 'M12 3L2 20h20zM12 10v4M12 17h.01', warn: 'M12 21a9 9 0 100-18 9 9 0 000 18zM12 7v6M12 16.5h.01', good: 'M12 21a9 9 0 100-18 9 9 0 000 18zM8 12.5l3 3 5-6', info: 'M9 18h6M10 21h4M12 3a6 6 0 00-3.5 10.9V15h7v-1.1A6 6 0 0012 3z' };
 const ic = (n, s = 24) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${ICON[n]}"/></svg>`;
-const ui = { tab: 'home', month: thisMonth(), plan: 'limits', q: '', kind: '', cat: '', cur: '', shown: 100, per: '', range: today().slice(0, 4), icat: '*', imonth: thisMonth() };
+const ui = { tab: 'home', month: thisMonth(), plan: 'limits', q: '', kind: '', cat: '', cur: '', shown: 100, per: '', bal: '30', range: today().slice(0, 4), icat: '*', imonth: thisMonth() };
 let last = today();
 
 // ---------- data shortcuts
@@ -58,13 +58,34 @@ async function fixPastRates() {
 const fxFor = (c, date) => { const s = S(); return c === s.main || !s.rates[c] ? null : { to: s.main, per: s.rates[c], ...(date === today() && s.rateDay === date ? {} : { est: true }) }; };
 function runRecurring() {
   const out = Store.list('rec').flatMap(r => { const due = Core.dueRecurring(r, today(), Store.has); if (due.length) Store.put({ ...r, last: due.at(-1).date }); return due; });
-  if (out.length) Store.putMany(out.map(t => ({ ...t, fx: fxFor(t.currency, t.date) })));
+  if (out.length) Store.putMany(out.map(t => withAcc({ ...t, fx: fxFor(t.currency, t.date) })));
 }
 
 // ---------- charts
 const width = () => Math.min(innerWidth, 620) - 40;
 const nice = v => { if (v <= 0) return 1; const p = 10 ** Math.floor(Math.log10(v)); return [1, 1.5, 2, 3, 4, 5, 6, 8, 10].find(k => k * p >= v) * p; };
 const short = v => new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(v);
+const accounts = () => Store.list('account').sort((a, b) => a.createdAt - b.createdAt), moves = () => Store.list('transfer');
+const days = (a, until = today()) => Core.balances(a, accounts(), txs(), moves(), S(), until), balNow = a => days(a).at(-1)?.bal ?? 0;
+const accFor = c => (accounts().find(a => a.currency === c) || accounts()[0])?.id;
+const accFx = (id, c) => { const a = Store.get(id), s = S(); return a?.type === 'account' && a.currency !== c && a.currency !== s.main && s.rates[a.currency] ? { cur: a.currency, to: s.main, per: s.rates[a.currency] } : null; };
+const withAcc = (t, id = t.accId || accFor(t.currency)) => id ? { ...t, accId: id, accFx: accFx(id, t.currency) } : t;
+const accOpts = (cur, none) => opts([...accounts().map(a => [a.id, `${a.name} (${a.currency})`]), ...(none ? [['none', none]] : [])], cur);
+function balanceChart(d, cur) { // one line, day by day
+  const W = width(), L = 58, B = 128, v = d.map(x => x.bal), lo0 = Math.min(...v), hi0 = Math.max(...v), step = nice(Math.max(hi0 - lo0, Math.abs(hi0) * .02, 2) / 2), lo = Math.floor(lo0 / step) * step, n = Math.max(1, Math.ceil((hi0 - lo) / step - 1e-9)), hi = lo + n * step;
+  const X = i => L + 6 + (d.length > 1 ? i * (W - L - 14) / (d.length - 1) : 0), Y = x => B - (x - lo) / (hi - lo) * 112, bw = (W - L) / d.length, dl = x => day(x, { day: 'numeric', month: 'short' });
+  return `<svg width="${W}" height="156" viewBox="0 0 ${W} 156" role="img" aria-label="Balance from ${fmt(v[0], cur)} on ${dl(d[0].date)} to ${fmt(v.at(-1), cur)} on ${dl(d.at(-1).date)}">${Array.from({ length: n + 1 }, (_, i) => lo + i * step).map(t => `<path d="M${L} ${Y(t)}H${W}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(t) + 4}" text-anchor="end">${Math.abs(hi) >= 1e5 ? short(t) : new Intl.NumberFormat('en', { maximumFractionDigits: 0 }).format(t)}</text>`).join('')}<path d="${v.map((x, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${Y(x).toFixed(1)}`).join('')}" fill="none" stroke="var(--brand)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${X(v.length - 1)}" cy="${Y(v.at(-1))}" r="5" fill="var(--brand)" stroke="var(--bg)" stroke-width="2"/><text x="${L}" y="150">${dl(d[0].date)}</text><text x="${W}" y="150" text-anchor="end">${dl(d.at(-1).date)}</text>${d.map((x, i) => `<rect x="${X(i) - bw / 2}" y="0" width="${bw}" height="136" fill="transparent" data-tip="${h(`${day(x.date)}\n${fmt(x.bal, cur)}`)}"/>`).join('')}</svg>`;
+}
+const RANGES = [['30', '30 days'], ['90', '3 months'], ['365', '1 year']];
+function balanceBlock(ym) {
+  const A = accounts(), s = S();
+  if (!A.length) return ym === thisMonth() ? `<section class="block"><h2>Bank balance</h2>${sayCard({ tone: 'info', title: 'Add your current balance', text: 'Then watch it move with every entry, in each currency.', go: 'account' })}</section>` : '';
+  const cur = ym === thisMonth(), end = cur ? today() : `${ym}-${Core.daysIn(ym)}`, all = Core.totalSeries(A, txs(), moves(), s, end); if (!all.length) return '';
+  const d = all.slice(-ui.bal), was = all.findLast(x => x.date < ym + '-01'), diff = was && all.at(-1).bal - was.bal, mixed = A.some(a => a.currency !== s.main);
+  return `<section class="block"><div class="row between"><h2>Bank balance</h2>${A.length > 1 ? '<button class="link" data-act="transfer">Move money</button>' : ''}</div><div class="num total" id="total">${fmt(all.at(-1).bal)}</div><p class="soft">${cur ? '' : `On ${day(end, { day: 'numeric', month: 'long' })}. `}${was ? `${fmt(Math.abs(diff))} ${diff < 0 ? 'less' : 'more'} than at the start of ${mon(ym, { month: 'long' })}` : `Counting since ${day(all[0].date, { day: 'numeric', month: 'long' })}`}${mixed && A.length > 1 ? `, all in ${s.main} at the current rate` : ''}</p>
+    ${d.length > 1 ? `<div class="flip">${seg('bal', RANGES, ui.bal, 'Period')}</div>${balanceChart(d, s.main)}` : '<p class="soft" style="margin-top:8px">Your line starts today and grows day by day.</p>'}
+    ${A.map(a => { const b = days(a, end).at(-1); return `<button class="item" data-act="account" data-v="${h(a.id)}"><span class="cat" style="--c:#257de0">🏦</span><span class="grow"><b>${h(a.name)}</b><small>${a.currency}</small></span><span class="amt num"><b${b?.bal < 0 ? ' style="color:var(--badink)"' : ''}>${b ? fmt(b.bal, a.currency) : '–'}</b>${b && a.currency !== s.main ? `<small>${fmt(Core.conv(b.bal, a.currency, s) ?? 0)}</small>` : ''}</span></button>`; }).join('')}<button class="link" data-act="account">Add an account</button></section>`;
+}
 function monthChart(ym) { // six months side by side; tap one to open it
   const T = txs(), s = S(), now = thisMonth(), end = ym > Core.addMonths(now, -6) ? now : Core.addMonths(ym, 2), W = width(), bw = W / 6;
   const d = Array.from({ length: 6 }, (_, i) => { const k = Core.addMonths(end, i - 5); return { k, v: Core.spent(T, s, k) }; }), max = Math.max(1, ...d.map(x => x.v));
@@ -97,7 +118,7 @@ const txRow = t => {
 };
 const sayCard = i => `<${i.go ? 'button' : 'div'} class="card say t-${i.tone}" ${i.go ? `data-act="go" data-v="${h(i.go)}"` : ''}>${ic(i.tone)}<span class="grow"><h3>${h(i.title)}</h3><p>${h(i.text)}</p></span></${i.go ? 'button' : 'div'}>`;
 const limits = () => Store.list('limit').sort((a, b) => (b.catId === '*') - (a.catId === '*'));
-const allInsights = () => Core.insights({ txs: txs(), cats: cats(), limits: limits(), goals: Store.list('goal'), contribs: Store.list('contrib'), recs: Store.list('rec') }, S(), today(), fmt);
+const allInsights = () => [...accounts().map(a => [a, balNow(a)]).filter(x => x[1] < 0 && x[0].points.at(-1).amount >= 0).map(([a, b]) => ({ tone: 'bad', title: `${a.name} is below zero`, text: `${fmt(b, a.currency)} according to your entries.`, go: 'acc:' + a.id })), ...Core.insights({ txs: txs(), cats: cats(), limits: limits(), goals: Store.list('goal'), contribs: Store.list('contrib'), recs: Store.list('rec') }, S(), today(), fmt)];
 function limitCard(l, ym) {
   const s = Core.limitStatus(l, txs(), S(), ym, today()), c = l.catId === '*' ? { name: 'All spending', icon: '💶', color: '#0c6b66' } : cat(l.catId);
   return `<button class="bar ${s.state}" data-act="limit" data-v="${h(l.id)}">${badge(c)}<span><b>${h(c.name)}</b><span class="meter" style="display:block"><i style="width:${Math.min(100, s.pct * 100)}%"></i></span><small>${s.state === 'over' ? `<span style="color:var(--badink)">Over by ${fmt(-s.left)}</span>` : `${fmt(s.left)} left${s.hit ? `, may run out around day ${s.hit}` : ''}`}</small></span><span class="num" style="text-align:right"><b>${fmt0(s.spent)}</b><small style="display:block">of ${fmt0(s.limit)}</small></span></button>`;
@@ -116,6 +137,7 @@ const SCREENS = {
       ${missing.length ? `<div class="pad">${sayCard({ tone: 'warn', title: `Set a rate for ${missing.join(', ')}`, text: 'The current rate could not be downloaded. Type it in, or try again online.', go: 'rates' })}</div>` : ''}
       ${count ? `<div class="pad">${sayCard({ tone: 'info', title: `${count} imported ${count > 1 ? 'entries need' : 'entry needs'} a quick check`, text: 'Confirm the suggested categories so MonetMore learns your habits.', go: 'check' })}</div>` : ''}
       ${stale ? `<div class="pad">${sayCard({ tone: 'info', title: 'Time for a backup', text: 'Your data is only on this phone. Save a copy to Files or iCloud.', go: 'backup' })}</div>` : ''}
+      ${balanceBlock(m)}
       ${top.length ? `<section class="block"><h2>Worth knowing</h2>${top.map(sayCard).join('')}</section>` : ''}
       ${lim.length ? `<section class="block"><div class="row between"><h2>Limits</h2><button class="link" data-act="go" data-v="limits">See all</button></div>${lim.map(([l]) => limitCard(l, m)).join('')}</section>` : ''}
       <section class="block"><div class="row between"><h2>Latest entries</h2>${recent.length ? '<button class="link" data-act="go" data-v="activity:@${m}">See all</button>' : ''}</div>${recent.map(txRow).join('') || `<div class="empty"><h2>Nothing here yet</h2><p>Tap the orange button to add your first expense.</p></div>`}</section>`;
@@ -214,7 +236,7 @@ function entrySheet(t) {
     <label for="e-desc">What was it?</label><input id="e-desc" value="${h(t.desc)}" placeholder="Shop, person or thing" autocomplete="off" list="e-names"><datalist id="e-names">${[...new Set(txs().sort(newest).map(x => x.desc).filter(Boolean))].slice(0, 60).map(d => `<option value="${h(d)}">`).join('')}</datalist>
     <div class="lab" id="e-hint">Category</div><div class="wrap" id="e-cats"></div>
     <label for="e-note">Notes</label><textarea id="e-note" placeholder="Any detail. Use #tags to group, like #lisbon">${h(t.note)}</textarea>
-    <div class="two"><div><label for="e-date">Date</label><input id="e-date" type="date" value="${t.date || today()}"></div><div><label for="e-rep">Repeats</label><select id="e-rep">${opts([['', 'Never'], ['weekly', 'Every week'], ['monthly', 'Every month'], ['yearly', 'Every year']], r && !r.deleted && !r.paused ? r.freq : '')}</select></div></div>
+    <div class="two"><div><label for="e-date">Date</label><input id="e-date" type="date" value="${t.date || today()}"></div><div><label for="e-rep">Repeats</label><select id="e-rep">${opts([['', 'Never'], ['weekly', 'Every week'], ['monthly', 'Every month'], ['yearly', 'Every year']], r && !r.deleted && !r.paused ? r.freq : '')}</select></div></div>${accounts().length ? `<label for="e-acc" id="e-acc-l">${t.kind === 'income' ? 'Received in' : 'Paid from'}</label><select id="e-acc">${accOpts(t.accId ? (Store.get(t.accId)?.deleted ? 'none' : t.accId) : isNew ? accFor(t.currency) : Core.accountOf(t, accounts())?.id, 'Cash or other, no balance change')}</select>` : ''}
     ${ERR}<button class="btn" data-act="saveEntry">Save</button>${isNew ? '' : '<button class="btn del" data-act="delEntry">Delete entry</button>'}`, { t, kind: t.kind, catId: t.catId, picked: !isNew && !t.auto, isNew, opened: today() });
   drawCats(); drawFx(); if (isNew) $('#e-amt').focus();
 }
@@ -243,7 +265,7 @@ function saveEntry() {
     fx = val('e-per') !== F.per0 ? { to: s.main, per: p } : same && F.t.fx?.to === s.main ? F.t.fx : fxFor(c, date) || { to: s.main, per: p };
     if (!s.rates[c]) setS({ rates: { ...s.rates, [c]: p } });
   }
-  const freq = val('e-rep'), base = { kind: F.kind, currency: c, amount, catId: F.catId, desc: val('e-desc'), note: val('e-note') }, id = F.t.id || Store.newId();
+  const freq = val('e-rep'), base = { kind: F.kind, currency: c, amount, catId: F.catId, desc: val('e-desc'), note: val('e-note'), ...($('#e-acc') ? { accId: val('e-acc'), accFx: F.t.accId === val('e-acc') && F.t.currency === c && F.t.date === date ? F.t.accFx || null : accFx(val('e-acc'), c) } : {}) }, id = F.t.id || Store.newId();
   let rec = F.t.recId && Store.get(F.t.recId), recId = F.t.recId;
   if (rec && !rec.deleted) {
     if (!freq) { Store.remove(rec.id); recId = null; }
@@ -253,7 +275,7 @@ function saveEntry() {
   const { auto, ...old } = F.t; Store.put({ ...old, ...base, id, type: 'tx', date, fx, recId: recId || null });
   if (s.lastCur !== c) setS({ lastCur: c });
   runRecurring(); const l = F.kind === 'expense' && date.startsWith(thisMonth()) && limits().find(l => l.catId === base.catId), st = l && Core.limitStatus(l, txs(), S(), thisMonth(), today());
-  closeSheet(); toast(st?.state === 'over' ? `Saved. ${cat(base.catId).name} is ${fmt(-st.left)} over its limit` : st ? `Saved. ${fmt(st.left)} left for ${cat(base.catId).name}` : 'Saved'); if (fx?.est) fixPastRates();
+  closeSheet(); toast(st?.state === 'over' ? `Saved. ${cat(base.catId).name} is ${fmt(-st.left)} over its limit` : st ? `Saved. ${fmt(st.left)} left for ${cat(base.catId).name}` : Store.get(base.accId)?.type === 'account' ? `Saved. ${Store.get(base.accId).name}: ${fmt(balNow(Store.get(base.accId)), Store.get(base.accId).currency)}` : 'Saved'); if (fx?.est) fixPastRates();
 }
 function limitSheet(id) {
   const l = Store.get(id) || { catId: '*', currency: S().main }, usual = c => { const m = [1, 2, 3].map(i => Core.spent(txs(), S(), Core.addMonths(thisMonth(), -i), c)).filter(Boolean); return m.length ? m.reduce((a, b) => a + b) / m.length : 0; };
@@ -280,6 +302,31 @@ function potSheet(id) {
 }
 
 
+function accountSheet(id) { // details of one account, or the form for a new one
+  if (!id) return accountForm();
+  const a = Store.get(id), D = days(a), d = D.slice(-ui.bal), list = D.filter(x => x.moves.length || x.set).slice(-40).reverse(), name = x => h(Store.get(x)?.name || 'Account');
+  openSheet(a.name, `<div class="num total">${fmt(D.at(-1)?.bal ?? 0, a.currency)}</div>${a.currency !== S().main ? `<p class="soft">${fmt(Core.conv(D.at(-1)?.bal ?? 0, a.currency, S()) ?? 0)} at the current rate</p>` : ''}${d.length > 1 ? `<div class="flip">${seg('balSheet', RANGES, ui.bal, 'Period')}</div>${balanceChart(d, a.currency)}` : ''}
+    <div class="two"><button class="btn alt" data-act="balSet" data-v="${h(id)}">Correct balance</button><button class="btn alt" data-act="transfer" data-v="${h(id)}"${accounts().length < 2 ? ' disabled style="opacity:.5"' : ''}>Move money</button></div>
+    ${list.map(x => `<div class="row between" style="margin-top:22px"><h3>${x.date === today() ? 'Today' : day(x.date)}</h3><b class="num">${fmt(x.bal, a.currency)}</b></div>${x.set ? '<p class="soft" style="font-size:14px">You set the balance on this day</p>' : ''}${[...x.moves].reverse().map(m => `<${m.transfer ? 'div' : 'button'} class="item" ${m.transfer ? '' : `data-act="edit" data-v="${h(m.r.id)}"`}><span class="grow"><b>${m.transfer ? (m.amt < 0 ? `To ${name(m.r.to)}` : `From ${name(m.r.from)}`) : h(m.r.desc || cat(m.r.catId).name)}</b><small>${m.transfer ? h(m.r.note || 'Transfer') : `${h(cat(m.r.catId).name)}${m.r.currency !== a.currency ? `, ${minorFmt(m.r.amount, m.r.currency)}` : ''}`}</small></span><b class="num ${m.amt > 0 ? 'plus' : ''}">${m.amt > 0 ? '+' : ''}${fmt(m.amt, a.currency)}</b>${m.transfer ? `<button class="icon" data-act="moveDel" data-v="${h(m.r.id)}" data-w="${h(id)}" aria-label="Delete transfer">${ic('x', 18)}</button>` : ''}</${m.transfer ? 'div' : 'button'}>`).join('')}`).join('')}
+    <label for="a-name">Account name</label><input id="a-name" value="${h(a.name)}" data-acc="${h(id)}" autocomplete="off"><button class="btn del" data-act="accDel" data-v="${h(id)}">Delete account</button>`, { acc: id });
+}
+const owe = '<select id="a-sign" aria-label="Sign">' + opts([['1', 'I have this'], ['-1', 'I owe this']], '1') + '</select>';
+function accountForm(id) { // no id: new account; with id: confirm today's real balance
+  const a = Store.get(id), A = accounts(), c = a?.currency || S().currencies.find(x => !A.some(y => y.currency === x)) || S().main;
+  openSheet(a ? 'Correct balance' : 'Add your balance', `<p class="soft">${a ? `The app says ${fmt(balNow(a), a.currency)}. Type what your bank shows, and the app continues from there.` : 'Open your bank app and copy the balance. From then on, each entry moves it.'}</p>${a ? '' : `<label for="a-new">Account name</label><input id="a-new" placeholder="${h(c)} account" autocomplete="off">`}
+    <div class="money"><input id="a-amt" inputmode="decimal" placeholder="0.00" aria-label="Balance" autocomplete="off"><select id="a-cur" aria-label="Currency"${a ? ' disabled' : ''}>${curOpts(c)}</select></div><div class="two"><div><label for="a-sign">It means</label>${owe}</div><div><label for="a-date">Balance on</label><input id="a-date" type="date" value="${today()}" max="${today()}"></div></div>
+    <p class="soft" style="font-size:14px;margin-top:10px">Entries you already added up to now are treated as part of this balance. For an earlier date, use the balance at the end of that day.</p>${ERR}<button class="btn" data-act="saveAcc">Save balance</button>`, { id }); $('#a-amt').focus();
+}
+function transferSheet(from) {
+  const A = accounts(); if (A.length < 2) return; const f = A.find(a => a.id === from) || A[0], to = A.find(a => a.id !== f.id);
+  openSheet('Move money', `<p class="soft">Between your own accounts. It is not counted as spending or income.</p><label for="t-from">From</label><select id="t-from">${accOpts(f.id)}</select><label for="t-out" id="t-outl"></label><input id="t-out" inputmode="decimal" placeholder="0.00"><label for="t-to">To</label><select id="t-to">${accOpts(to.id)}</select><div id="t-inbox"><label for="t-in" id="t-inl"></label><input id="t-in" inputmode="decimal" placeholder="0.00"></div>
+    <div class="two"><div><label for="t-date">Date</label><input id="t-date" type="date" value="${today()}"></div><div><label for="t-note">Note (optional)</label><input id="t-note" autocomplete="off"></div></div>${ERR}<button class="btn" data-act="saveMove">Move</button>`, {}); transferAuto(true);
+}
+function transferAuto(reset) { // fills the arriving amount from the current rate until it is typed by hand
+  const a = Store.get(val('t-from')), b = Store.get(val('t-to')), same = a.currency === b.currency, n = Core.parseAmount(val('t-out')); if (reset) F.inTyped = false;
+  $('#t-outl').textContent = `Amount leaving, in ${a.currency}`; $('#t-inl').textContent = `Amount arriving, in ${b.currency}`; $('#t-inbox').hidden = same;
+  if (!F.inTyped) { const m = n && Core.conv(n, a.currency, S()), p = Core.perOf(b.currency, S()); $('#t-in').value = m && p ? (m * p).toFixed(Core.dec(b.currency)) : ''; }
+}
 function settingsSheet() {
   const s = S(), R = Store.list('rec');
   openSheet('Settings', `<h3 style="margin-top:8px">Currencies</h3><label for="s-main">Main currency, used for totals</label><select id="s-main">${opts(s.currencies.map(c => [c, c]), s.main)}</select>
@@ -301,16 +348,16 @@ function importSheet() {
   const { rows, c } = F.imp, n = Math.max(...rows.slice(0, 40).map(r => r.length)), H = rows[c.header] || [], cols = Array.from({ length: n }, (_, i) => [i, H[i] || `Column ${i + 1}`]), pick = (k, t, none) => `<div><label for="i-${k}">${t}</label><select id="i-${k}" data-col="${k}">${opts([...(none ? [[-1, 'None']] : []), ...cols], c[k])}</select></div>`;
   const imp = F.imp; imp.cur ||= S().main; const r = Core.readStatement(rows, c, imp.flip); imp.items = r.items;
   openSheet('Import statement', `<div class="two">${pick('date', 'Date')}${pick('desc', 'Description')}${pick('amount', 'Amount', 1)}<div><label for="i-cur">Currency</label><select id="i-cur">${curOpts(imp.cur)}</select></div>${c.amount < 0 ? pick('debit', 'Money out', 1) + pick('credit', 'Money in', 1) : ''}<div><label for="i-order">Date style</label><select id="i-order">${opts([['dmy', 'Day first'], ['mdy', 'Month first']], c.order)}</select></div><div><label for="i-flip">Expenses are</label><select id="i-flip">${opts([['', 'Negative numbers'], ['1', 'Positive numbers']], imp.flip ? '1' : '')}</select></div></div>
-    <h3 style="margin-top:22px">${r.items.length} entries found${r.bad ? `, ${r.bad} lines skipped` : ''}</h3>${r.items.slice(0, 4).map(t => `<div class="item"><span class="grow"><b>${h(t.desc)}</b><small>${day(t.date)}</small></span><b class="num ${t.kind === 'income' ? 'plus' : ''}">${t.kind === 'income' ? '+' : ''}${fmt(t.amount, imp.cur)}</b></div>`).join('')}${ERR}<button class="btn" data-act="doImport"${r.items.length ? '' : ' disabled'}>Import</button>`, { imp });
+    <h3 style="margin-top:22px">${r.items.length} entries found${r.bad ? `, ${r.bad} lines skipped` : ''}</h3>${r.items.slice(0, 4).map(t => `<div class="item"><span class="grow"><b>${h(t.desc)}</b><small>${day(t.date)}</small></span><b class="num ${t.kind === 'income' ? 'plus' : ''}">${t.kind === 'income' ? '+' : ''}${fmt(t.amount, imp.cur)}</b></div>`).join('')}${accounts().length ? `<label for="i-acc">Account</label><select id="i-acc">${accOpts(imp.acc || accFor(imp.cur), 'No balance change')}</select><p class="soft" style="font-size:14px;margin-top:8px">Entries from before the day you set the balance don't change it, because they are already part of it.</p>` : ''}${ERR}<button class="btn" data-act="doImport"${r.items.length ? '' : ' disabled'}>Import</button>`, { imp });
 }
 function doImport() {
   const { items, cur } = F.imp, T = txs(), C = cats(), key = t => [t.date, t.amount, t.currency, t.kind, Core.norm(t.desc)].join('|'), seen = {}; T.forEach(t => seen[key(t)] = (seen[key(t)] || 0) + 1);
   if (cur !== S().main && !S().rates[cur]) return fail(`Set a rate for ${cur} in Settings first.`);
-  const out = []; let dup = 0;
+  const out = [], acc = val('i-acc'); let dup = 0;
   for (const i of items) {
     const t = { type: 'tx', kind: i.kind, date: i.date, desc: i.desc, note: '', currency: cur, amount: Core.minor(i.amount, cur) }, k = key(t);
     if (seen[k]) { seen[k]--; dup++; continue; } // counted, so two equal coffees on one day both import
-    out.push({ ...t, catId: Core.suggest(t.desc, T, C, t.kind)[0]?.id || (t.kind === 'income' ? 'otherin' : 'other'), auto: true, fx: fxFor(cur, t.date) });
+    out.push({ ...(acc ? withAcc(t, acc) : t), catId: Core.suggest(t.desc, T, C, t.kind)[0]?.id || (t.kind === 'income' ? 'otherin' : 'other'), auto: true, fx: fxFor(cur, t.date) });
   }
   Store.putMany(out); Object.assign(ui, { kind: 'auto', q: '', cat: '', cur: '', per: '', tab: 'activity' }); closeSheet(); toast(`${out.length} imported${dup ? `, ${dup} already there` : ''}`, out.length ? () => out2remove(out) : null); fixPastRates();
 }
@@ -331,10 +378,10 @@ const ACT = {
   pick: v => pickSheet(v), pickYear: v => pickSheet(F.mode, v), picked: v => { if (F.mode === 'per') { ui.per = v; ui.shown = 100; } else ui.month = v; closeSheet(); }, imonth: v => { ui.imonth = v; render(); }, fkind: v => { ui.kind = v; ui.shown = 100; render(); },
   more: () => { ui.shown += 200; $('#list').innerHTML = activityList(); },
   go(v) {
-    if (v === 'rates') return settingsSheet(); if (v === 'backup') return ACT.backup(); if (v === 'plan:goals') { ui.plan = 'goals'; return goTab('plan'); } if (v === 'plan' || v === 'limits') { ui.plan = 'limits'; if (v === 'plan') ui.month = thisMonth(); return goTab('plan'); }
+    if (v === 'rates') return settingsSheet(); if (v === 'account') return accountForm(); if (v === 'backup') return ACT.backup(); if (v.startsWith('acc:')) return accountSheet(v.slice(4)); if (v === 'plan:goals') { ui.plan = 'goals'; return goTab('plan'); } if (v === 'plan' || v === 'limits') { ui.plan = 'limits'; if (v === 'plan') ui.month = thisMonth(); return goTab('plan'); }
     const [a, ...b] = v.split(':'), [x, per = ''] = a === 'search' ? [b.join(':')] : b.join(':').split('@'); Object.assign(ui, { q: a === 'search' ? x : '', kind: v === 'check' ? 'auto' : '', cat: a === 'activity' ? x || '' : '', cur: '', per, shown: 100 }); goTab('activity');
   },
-  ekind: v => { F.kind = v; F.picked = false; F.catId = null; document.querySelectorAll('[data-act=ekind]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v)); drawCats(); },
+  ekind: v => { F.kind = v; if ($('#e-acc-l')) $('#e-acc-l').textContent = v === 'income' ? 'Received in' : 'Paid from'; F.picked = false; F.catId = null; document.querySelectorAll('[data-act=ekind]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v)); drawCats(); },
   ecat: v => { F.catId = v; F.picked = true; document.querySelectorAll('[data-act=ecat]').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v)); },
   saveEntry, delEntry: () => { const t = F.t; Store.remove(t.id); closeSheet(); toast('Entry deleted', () => Store.put({ ...t, deleted: false })); },
   limit: limitSheet, saveLimit() { const c = val('l-cur'), amount = money('l-amt', c), k = val('l-cat'); if (!amount) return fail('Type an amount first.'); const old = Store.get('limit:' + k); Store.put({ ...(old?.deleted ? {} : old), id: 'limit:' + k, type: 'limit', catId: k, deleted: false, ...Core.changeLimit(old, amount, c, thisMonth()) }); closeSheet(); toast('Limit saved'); },
@@ -350,13 +397,27 @@ const ACT = {
     Store.putMany([...had.map(t => ({ ...t, catId: to })), ...rs.map(r => ({ ...r, tpl: { ...r.tpl, catId: to } })), { ...c, deleted: true }, ...(l ? [{ ...l, deleted: true }] : []), ...gs.map(g => ({ ...g, deleted: true }))]);
     closeSheet(); toast('Category deleted', () => Store.putMany([...had, ...rs, c, ...(l ? [l] : []), ...gs]));
   },
-  curDel(v) { if (txs().some(t => t.currency === v) || Store.list('limit').concat(Store.list('goal')).some(x => x.currency === v) || Store.list('rec').some(r => r.tpl.currency === v)) return toast(`${v} is used in your entries or plans`); const s = S(); setS({ currencies: s.currencies.filter(c => c !== v) }); settingsSheet(); },
+  curDel(v) { if (txs().some(t => t.currency === v) || Store.list('limit').concat(Store.list('goal'), accounts()).some(x => x.currency === v) || Store.list('rec').some(r => r.tpl.currency === v)) return toast(`${v} is used in your entries or plans`); const s = S(); setS({ currencies: s.currencies.filter(c => c !== v) }); settingsSheet(); },
   recStop(v) { const r = Store.get(v); Store.remove(v); settingsSheet(); toast('Will not repeat again', () => { Store.put({ ...r, deleted: false }); if (F) settingsSheet(); }); },
   async rates() { toast('Checking rates'); const ok = await refreshRates(true); if (F && $('#s-main')) settingsSheet(); toast(ok ? 'Rates updated' : PREVIEW ? 'Live rates work in the installed app' : 'Could not download rates. You can type them in.'); },
   async backup() { const data = JSON.stringify({ app: 'monetmore', version: 1, savedAt: new Date().toISOString(), records: Store.all() }); if (await saveFile(`monetmore-backup-${today()}.json`, data, 'application/json')) { setS({ backupAt: Date.now() }); toast('Backup ready'); render(); } },
-  csvOut() { const s = S(); saveFile(`monetmore-${today()}.csv`, '\ufeff' + [['Date', 'Type', 'Description', 'Category', 'Amount', 'Currency', `Value in ${s.main}`, 'Notes', 'Tags'], ...txs().sort(newest).map(t => [t.date, t.kind, t.desc, cat(t.catId).name, Core.major(t.amount, t.currency), t.currency, Core.value(t, s).toFixed(Core.dec(s.main)), t.note, tags(t.note).join(' ')])].map(r => r.map(csvCell).join(',')).join('\n'), 'text/csv'); },
+  csvOut() { const s = S(); saveFile(`monetmore-${today()}.csv`, '\ufeff' + [['Date', 'Type', 'Description', 'Category', 'Amount', 'Currency', `Value in ${s.main}`, 'Account', 'Notes', 'Tags'], ...txs().sort(newest).map(t => [t.date, t.kind, t.desc, cat(t.catId).name, Core.major(t.amount, t.currency), t.currency, Core.value(t, s).toFixed(Core.dec(s.main)), Core.accountOf(t, accounts())?.name || '', t.note, tags(t.note).join(' ')])].map(r => r.map(csvCell).join(',')).join('\n'), 'text/csv'); },
   wipe() { openSheet('Delete all data?', '<p>This removes every entry, limit and goal from this phone. Only a backup can bring them back.</p><button class="btn" data-act="backup">Save a backup first</button><button class="btn del" data-act="wipeYes">Delete everything</button>'); },
   async wipeYes() { await Store.wipe(); location.reload(); },
+  account: accountSheet, balSet: accountForm, transfer: transferSheet, bal: v => { ui.bal = v; render(); }, balSheet: v => { ui.bal = v; accountSheet(F.acc); },
+  saveAcc() {
+    const a = Store.get(F.id), c = val('a-cur'), n = Core.parseAmount(val('a-amt')), date = val('a-date'); if (n == null) return fail('Type the balance first.'); if (!date || date > today()) return fail('Pick today or an earlier day.');
+    if (c !== S().main && !S().rates[c]) return fail(`Set a rate for ${c} in Settings first.`);
+    const p = { date, amount: Core.minor(n * val('a-sign'), c), at: Date.now(), eod: date < today() };
+    Store.put(a ? { ...a, points: [...a.points.filter(x => x.date !== date), p] } : { type: 'account', name: val('a-new') || `${c} account`, currency: c, points: [p] }); closeSheet(); toast('Balance saved');
+  },
+  saveMove() {
+    const from = Store.get(val('t-from')), to = Store.get(val('t-to')), out = money('t-out', from.currency), inn = from.currency === to.currency ? out : money('t-in', to.currency), date = val('t-date');
+    if (from.id === to.id) return fail('Pick two different accounts.'); if (!out || !inn) return fail('Type both amounts.'); if (!date) return fail('Pick a date.');
+    Store.put({ type: 'transfer', from: from.id, to: to.id, out, in: inn, date, note: val('t-note') }); closeSheet(); toast('Money moved');
+  },
+  moveDel(v) { const m = Store.get(v), id = F.acc; Store.remove(v); accountSheet(id); toast('Transfer deleted', () => { Store.put({ ...m, deleted: false }); if (F?.acc === id) accountSheet(id); }); },
+  accDel(v) { const a = Store.get(v); Store.remove(v); closeSheet(); toast('Account deleted. Its entries are kept', () => Store.put({ ...a, deleted: false })); },
   doImport, undo: () => { toast.undo?.(); $('#toast').hidden = true; render(); },
   async start() {
     const main = val('w-main'), second = val('w-second'); setS({ main, currencies: [...new Set([main, second].filter(Boolean))], rates: {}, ready: true }); F = null; closeSheet(); if (!await refreshRates(true) && second && second !== main) toast('Offline: type the rate in Settings');
@@ -365,15 +426,17 @@ const ACT = {
 document.addEventListener('click', e => { if (e.target.id === 'shade' && !F?.locked) return closeSheet(); const b = e.target.closest('[data-act]'); if (b && !b.disabled) ACT[b.dataset.act](b.dataset.v); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && F && !F.locked) closeSheet(); if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('rect[data-act]')) { e.preventDefault(); ACT[e.target.dataset.act](e.target.dataset.v); }
   if (e.key === 'Tab' && F) { const f = [...$('#sheet').querySelectorAll('button,input,select,textarea,summary')].filter(x => !x.disabled && x.offsetParent), a = document.activeElement; if (e.shiftKey ? a === f[0] || a === $('#sheet') : a === f.at(-1)) { e.preventDefault(); (e.shiftKey ? f.at(-1) : f[0]).focus(); } } });
-document.addEventListener('input', e => { const i = e.target.id; if (i === 'q') { ui.q = e.target.value; ui.shown = 100; $('#list').innerHTML = activityList(); } if (i === 'e-desc') drawCats(); if (i === 'e-amt' || i === 'e-per') showConv(); });
+document.addEventListener('input', e => { const i = e.target.id; if (i === 'q') { ui.q = e.target.value; ui.shown = 100; $('#list').innerHTML = activityList(); } if (i === 'e-desc') drawCats(); if (i === 'e-amt' || i === 'e-per') showConv(); if (i === 't-out') transferAuto(); if (i === 't-in') F.inTyped = true; });
 document.addEventListener('change', async e => {
   const t = e.target, v = t.value;
   if (t.id === 'fcat' || t.id === 'fcur') { ui[t.id.slice(1)] = v; $('#list').innerHTML = activityList(); }
-  else if (t.id === 'pick-y') pickSheet(F.mode, v); else if (t.id === 'icat') { ui.icat = v; render(); } else if (t.id === 'e-cur') drawFx(); else if (t.id === 'l-cat') F.usual(); else if (t.id === 'g-type') F.kind();
+  else if (t.id === 'pick-y') pickSheet(F.mode, v); else if (t.id === 'icat') { ui.icat = v; render(); } else if (t.id === 'e-cur') { drawFx(); if ($('#e-acc') && !F.accPicked && F.isNew) $('#e-acc').value = accFor(v); } else if (t.id === 'e-acc') F.accPicked = true;
+  else if (t.id === 't-from' || t.id === 't-to') transferAuto(true); else if (t.id === 'i-acc') F.imp.acc = v; else if (t.id === 'l-cat') F.usual(); else if (t.id === 'g-type') F.kind();
   else if (t.id === 's-add' && v) { setS({ currencies: [...S().currencies, v] }); settingsSheet(); await refreshRates(true); if (F && $('#s-main')) settingsSheet(); }
   else if (t.id === 's-main') { const s = S(), r = Core.rebase(s.rates, s.main, v); if (!r) { t.value = s.main; return toast(`Set a rate for ${v} first`); } setS({ main: v, rates: r }); settingsSheet(); render(); refreshRates(true); }
+  else if (t.dataset.acc) { if (v.trim()) { Store.put({ ...Store.get(t.dataset.acc), name: v.trim() }); $('#sheet-title').textContent = v.trim(); render(); } }
   else if (t.dataset.rate) { const n = rateIn(t.id); if (n) { setS({ rates: { ...S().rates, [t.dataset.rate]: n } }); render(); toast('Rate saved'); } }
-  else if (t.dataset.col) { F.imp.c[t.dataset.col] = +v; importSheet(); } else if (t.id === 'i-cur') { F.imp.cur = v; importSheet(); } else if (t.id === 'i-order') { F.imp.c.order = v; importSheet(); } else if (t.id === 'i-flip') { F.imp.flip = !!v; importSheet(); }
+  else if (t.dataset.col) { F.imp.c[t.dataset.col] = +v; importSheet(); } else if (t.id === 'i-cur') { F.imp.cur = v; F.imp.acc = ''; importSheet(); } else if (t.id === 'i-order') { F.imp.c.order = v; importSheet(); } else if (t.id === 'i-flip') { F.imp.flip = !!v; importSheet(); }
   else if (t.id === 'f-csv' && t.files[0]) {
     const buf = await t.files[0].arrayBuffer(); let x; try { x = new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { x = new TextDecoder('windows-1252').decode(buf); }
     const rows = Core.parseCSV(x); if (rows.length < 2) return toast('That file has no rows MonetMore can read'); F = { imp: { rows, c: Core.guessColumns(rows) } }; importSheet();
@@ -403,6 +466,8 @@ function sample() {
     for (let k = 0; k < 5 + (i ? 0 : 2); k++) add(d(3 + k * 4), 'eating', ['Café Central', 'Sushi with friends', 'Pizza night'][k % 3], (9 + rnd() * 28) * busy);
     add(d(13), 'transport', 'Uber', 8 + rnd() * 9); add(d(18), 'health', 'Pharmacy', 7 + rnd() * 20); if (i % 2) add(d(21), 'shopping', 'Zara', (40 + rnd() * 90) * busy); if (i % 12 === 5) add(d(9), 'travel', 'TAP flight', 640, { note: 'Lisbon to São Paulo #brazil' }); if (i % 12 === 5) add(d(17), 'travel', 'Hotel Ipanema', 1450, { ...R, note: '3 nights #brazil' });
   }
+  const A = (id, name, currency, amount) => ({ id, type: 'account', name, currency, createdAt: currency === 'EUR' ? 1 : 2, points: [{ date: Core.addDays(T, -400), amount, at: 0, eod: true }] });
+  Store.putMany([A('acc-eur', 'Everyday account', 'EUR', 240000), A('acc-brl', 'Brazil account', 'BRL', 310000), ...[250, 130, 20].map(n => ({ type: 'transfer', from: 'acc-eur', to: 'acc-brl', out: 25000, in: 155000, date: Core.addDays(T, -n), note: 'Sent to Brazil' }))]);
   const y = +T.slice(0, 4), l = (c, a) => ({ id: 'limit:' + c, type: 'limit', catId: c, amount: a * 100, currency: 'EUR' });
   Store.putMany([...out, ...recs, l('*', 1700), l('groceries', 280), l('eating', 140), l('transport', 80), { type: 'goal', gtype: 'yearSave', name: `Save in ${y}`, amount: 1500000, currency: 'EUR', year: y }, { type: 'goal', gtype: 'yearCap', name: 'Travel budget', catId: 'travel', amount: 120000, currency: 'EUR', year: y }, { type: 'goal', gtype: 'yearSave', name: `Save in ${y + 1}`, amount: 1800000, currency: 'EUR', year: y + 1 }, { id: 'pot', type: 'goal', gtype: 'pot', name: 'Trip to Bahia', amount: 900000, currency: 'BRL', due: `${y + 1}-07-01` }, ...[200000, 85000].map((a, i) => ({ type: 'contrib', goalId: 'pot', amount: a, date: Core.addMonths(T, -i - 1), note: '' }))]);
 }

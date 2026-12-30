@@ -64,3 +64,13 @@ t('summary compares the same days', () => {
   let r = C.summary(txs, S, '2026-06', '2026-06-10'); a.deepEqual([r.out, r.before, r.diff, r.kept], [150, 100, 50, 250]);
   r = C.summary(txs, S, '2026', '2026-06-10'); a.deepEqual([r.out, r.before], [1150, 50]); r = C.summary(txs, S, '2025', '2026-06-10'); a.deepEqual([r.out, r.before, r.cur], [100, 0, false]);
 });
+t('balances: points, entries, currencies and transfers', () => {
+  const e = { id: 'e', currency: 'EUR', points: [{ date: '2026-06-10', amount: 100000, at: 100, eod: false }] }, b = { id: 'b', currency: 'BRL', points: [{ date: '2026-06-09', amount: 60000, at: 100, eod: true }] }, A = [e, b];
+  const txs = [x('2026-06-01', 5000, 'fun', { createdAt: 999 }), x('2026-06-10', 1000, 'fun', { createdAt: 50 }), x('2026-06-10', 2000, 'fun', { createdAt: 200 }), x('2026-06-11', 6000, 'fun', { currency: 'BRL' }), x('2026-06-11', 6000, 'fun', { currency: 'BRL', accId: 'e', fx: { to: 'EUR', per: 5 } }),
+    x('2026-06-12', 10000, 'salary', { kind: 'income' }), x('2026-06-12', 700, 'fun', { accId: 'none' }), x('2026-06-12', 700, 'fun', { accId: 'gone' }), x('2026-06-20', 9999)], tr = [{ from: 'e', to: 'b', out: 10000, in: 60000, date: '2026-06-12' }];
+  const r = C.balances(e, A, txs, tr, S, '2026-06-13'); a.deepEqual(r.map(d => d.bal), [980, 968, 968, 968]); a.equal(r[2].moves.length, 2);
+  a.deepEqual(C.balances(b, A, txs, tr, S, '2026-06-13').map(d => d.bal), [600, 600, 540, 1140, 1140]);
+  a.deepEqual(C.totalSeries(A, txs, tr, S, '2026-06-12').map(d => d.bal), [100, 1080, 1058, 1158]);
+  const fixed = { ...e, points: [...e.points, { date: '2026-06-12', amount: 90000, at: 1, eod: true }] }; a.deepEqual(C.balances(fixed, A, txs, tr, S, '2026-06-13').map(d => d.bal), [980, 968, 900, 900]);
+  a.deepEqual(C.balances(e, A, txs, tr, S, '2026-06-01'), []);
+});

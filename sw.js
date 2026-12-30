@@ -1,5 +1,5 @@
 // Keeps the app working offline. Change the version with every release.
-const V = 'monetmore-5', FILES = ['./', 'index.html', 'styles.css', 'core.js', 'store.js', 'app.js', 'manifest.webmanifest', 'art-lilies.webp', 'art-bridge.webp', 'art-haystacks.webp', 'art-sunrise.webp', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const V = 'monetmore-6', FILES = ['./', 'index.html', 'styles.css', 'core.js', 'store.js', 'app.js', 'manifest.webmanifest', 'art-lilies.webp', 'art-bridge.webp', 'art-haystacks.webp', 'art-sunrise.webp', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(x => x.startsWith('monetmore-') && x !== V).map(x => caches.delete(x)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
